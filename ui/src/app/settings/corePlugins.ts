@@ -39,7 +39,6 @@ const DESCRIPTIONS: Record<string, string> = {
 const UNAVAILABLE: Record<string, string> = {
   sync: "Not available in Tachylite (paid Obsidian service).",
   publish: "Not available in Tachylite (paid Obsidian service).",
-  webviewer: "Not available in Tachylite yet.",
   footnotes: "Not available in Tachylite yet.",
 };
 

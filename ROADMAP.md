@@ -34,10 +34,19 @@ dump plugin in `tools/obsidian-dump/` run inside a real Obsidian (steps in its R
 - Checked against the real app while here: Backlinks in document in the editing view sits after the text and its bottom
   padding (inside `.cm-sizer` there, directly in the scroller here), so the position is the same.
 
-### 3. Web viewer and Format converter core plugins
-- Accept: the Core plugins list can enable them; they do something useful (open a page in a tab; import Markdown from
-  other apps). Until then they stay marked unavailable. (The reference has `webviewer` but no Format converter in 1.14.4.)
-- Verified how: unit tests, then a real-window run (`scripts/smoke.sh` step).
+### 3. Web viewer and Format converter core plugins (Web viewer implemented in happy-dom; Format converter still open)
+- **Web viewer (`webviewer`):** enabled/disabled in Settings > Core plugins (off by default, matching `core-plugins.json` and
+  Obsidian 1.14.4's reference dump). Opens a `webviewer` tab with a navigation/address bar (Back, Forward, Reload, URL input
+  normalizing bare domains to `https://` and loopback hosts to `http://`, rejecting non-http(s) schemes, Open in browser),
+  per-tab history, URL state persistence, tab-menu entries (`Open in browser`, `Copy URL`), ribbon icon, and commands
+  `webviewer:open` / `webviewer:open-external` (Tachylite's own ids — the reference dump has `webviewer` disabled so it has no
+  commands to compare). Pages render inside a sandboxed `<iframe>` (`allow-scripts allow-same-origin allow-forms allow-popups`,
+  `referrerpolicy="no-referrer"`), so sites sending `X-Frame-Options` or restrictive CSP `frame-ancestors` refuse to embed and
+  need **Open in browser**.
+  - Verified how: **tested in happy-dom** (`ui/test/app.webviewer.test.ts`, `ui/test/app.core-plugins-tab.test.ts`,
+    `ui/test/styles.contract.test.ts`, `ui/test/compat.reference.test.ts`). **Not yet checked in the real window**
+    (`scripts/smoke.sh` step still pending) and not compared against Obsidian with `webviewer` enabled.
+- **Format converter:** not built (not in the 1.14.4 core plugins list; `app:migrate-frontmatter` remains out of scope).
 
 ### 4. Verify the new features in the real window (done, with gaps)
 - `scripts/smoke.sh` now drives the real window through: table commands, coloured highlights, Rename this heading, the

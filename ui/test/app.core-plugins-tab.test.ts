@@ -24,10 +24,10 @@ beforeEach(() => {
 afterEach(async () => { await session?.stop(); session = null; v.cleanup(); document.body.innerHTML = ""; });
 
 describe("core plugins tab", () => {
-  it("marks Sync, Publish, Web viewer and Format converter as unavailable and keeps their switches off and disabled", async () => {
+  it("marks unavailable plugins disabled and lets Web viewer be toggled", async () => {
     session = await startSession((await v.backend("vault_info")) as any, document.body.appendChild(document.createElement("div")));
     const el = (await show(session.app, "core-plugins")).containerEl;
-    for (const id of ["sync", "publish", "webviewer", "footnotes"]) {
+    for (const id of ["sync", "publish", "footnotes"]) {
       const item = el.querySelector<HTMLElement>(`.core-plugin-item[data-plugin-id="${id}"]`);
       if (!item) continue; // not listed for this vault
       expect(item.classList.contains("is-unavailable"), id).toBe(true);
@@ -38,6 +38,13 @@ describe("core plugins tab", () => {
     }
     // At least the two that every vault lists, so the loop above cannot pass vacuously.
     expect(el.querySelectorAll(".core-plugin-item.is-unavailable").length).toBeGreaterThan(1);
+    // Web viewer is now available (off by default, toggleable).
+    const wv = el.querySelector<HTMLElement>('.core-plugin-item[data-plugin-id="webviewer"]')!;
+    expect(wv).toBeTruthy();
+    expect(wv.classList.contains("is-unavailable")).toBe(false);
+    const wvToggle = wv.querySelector<HTMLElement>(".checkbox-container")!;
+    expect(wvToggle.classList.contains("is-disabled")).toBe(false);
+    expect(wvToggle.classList.contains("is-enabled")).toBe(false);
     // Plugins that exist are untouched.
     expect(el.querySelector('.core-plugin-item[data-plugin-id="graph"]')?.classList.contains("is-unavailable")).toBe(false);
   });

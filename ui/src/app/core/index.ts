@@ -21,7 +21,8 @@ import { properties } from "../properties";
 import { fileRecovery } from "./fileRecovery";
 import { workspaces } from "./workspaces";
 import { pagePreview } from "./pagePreview";
+import { webviewer } from "./webviewer";
 
 /** Core views installed on vault open (in ribbon order). */
 export const coreModules: CoreModule[] = [explorer, search, backlinks, outgoingLinks, tags, outline, bookmarks, graph, canvas, bases,
-  properties, fileRecovery, workspaces, pagePreview, dailyNotes, templates, noteComposer, randomNote, slashCommands, wordCount, uniqueNote, slides, audioRecorder];
+  properties, fileRecovery, workspaces, pagePreview, dailyNotes, templates, noteComposer, randomNote, slashCommands, wordCount, uniqueNote, slides, audioRecorder, webviewer];
