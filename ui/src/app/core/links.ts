@@ -11,25 +11,107 @@ const LINE_MAX = 200;
 
 export interface Mention { line: number; start: number; end: number }
 
-/** Plain-text occurrences of `names` in `text` that are not inside a wikilink or markdown link. */
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Replace inline code spans (`...`, ``...``, etc.) with spaces, keeping string length intact. */
+function maskInlineCode(s: string): string {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] !== "`") { out += s[i++]; continue; }
+    let ticks = 0;
+    while (i + ticks < s.length && s[i + ticks] === "`") ticks++;
+    let j = i + ticks;
+    let close = -1;
+    while (j < s.length) {
+      if (s[j] !== "`") { j++; continue; }
+      let len = 0;
+      while (j + len < s.length && s[j + len] === "`") len++;
+      if (len === ticks) { close = j + len; break; }
+      j += len;
+    }
+    if (close >= 0) { out += " ".repeat(close - i); i = close; }
+    else { out += s.slice(i, i + ticks); i += ticks; }
+  }
+  return out;
+}
+
+/** Mask inline code and HTML comments (including multi-line ones) with spaces, keeping string length intact. */
+function maskInlineAndHtmlComments(raw: string, state: { inComment: boolean }): string {
+  let out = "";
+  let pos = 0;
+  while (pos < raw.length) {
+    if (state.inComment) {
+      const end = raw.indexOf("-->", pos);
+      if (end < 0) { out += " ".repeat(raw.length - pos); break; }
+      out += " ".repeat(end + 3 - pos);
+      pos = end + 3;
+      state.inComment = false;
+    } else {
+      const tail = maskInlineCode(raw.slice(pos));
+      const start = tail.indexOf("<!--");
+      if (start < 0) { out += tail; break; }
+      out += tail.slice(0, start);
+      const end = tail.indexOf("-->", start + 4);
+      if (end < 0) { out += " ".repeat(tail.length - start); state.inComment = true; break; }
+      out += " ".repeat(end + 3 - start);
+      pos += end + 3;
+    }
+  }
+  return out;
+}
+
+/** Split off YAML frontmatter so unlinked mention scans skip properties and keep 0-based file line numbers. */
+function bodyWithoutFrontmatter(text: string): { body: string; lineOffset: number; lines: string[] } {
+  const contentStart = getFrontMatterInfo(text).contentStart;
+  const body = text.slice(contentStart);
+  const lineOffset = contentStart ? text.slice(0, contentStart).split("\n").length - 1 : 0;
+  return { body, lineOffset, lines: body.split("\n") };
+}
+
+/** Sort mentions by position and drop shorter or duplicate ones that overlap an earlier kept match. */
+export function dedupeMentions(mentions: Mention[]): Mention[] {
+  const sorted = mentions.slice().sort((a, b) => a.line - b.line || a.start - b.start || b.end - a.end);
+  const kept: Mention[] = [];
+  for (const m of sorted) {
+    const prev = kept[kept.length - 1];
+    if (!prev || prev.line !== m.line || m.start >= prev.end) kept.push(m);
+  }
+  return kept;
+}
+
+/** Plain-text occurrences of `names` in `text` outside links, code fences, inline code, and comments. */
 export function findUnlinkedMentions(text: string, names: string[]): Mention[] {
-  const wanted = names.map((n) => n.trim().toLowerCase()).filter(Boolean);
+  const wanted = [...new Set(names.map((n) => n.trim()).filter(Boolean).map((n) => n.toLowerCase()))];
   if (!wanted.length) return [];
+  const patterns = wanted.map((n) => new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(n)}(?![\\p{L}\\p{N}_])`, "giu"));
   const out: Mention[] = [];
   const lines = text.split("\n");
-  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+  const commentState = { inComment: false };
   lines.forEach((raw, line) => {
-    if (/^\s*(```|~~~)/.test(raw)) { inFence = !inFence; return; }
-    if (inFence) return;
-    // Blank out existing links so their text can't match.
-    const masked = raw.replace(/\[\[[^\]]*\]\]|\[[^\]]*\]\([^)]*\)/g, (m) => " ".repeat(m.length)).toLowerCase();
-    for (const n of wanted) {
-      let i = 0;
-      while ((i = masked.indexOf(n, i)) >= 0) {
-        const before = masked[i - 1], after = masked[i + n.length];
-        const word = /[\p{L}\p{N}_]/u;
-        if (!(before && word.test(before)) && !(after && word.test(after))) out.push({ line, start: i, end: i + n.length });
-        i += n.length;
+    if (fenceChar) {
+      const close = new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`);
+      if (close.test(raw)) { fenceChar = ""; fenceLen = 0; }
+      return;
+    }
+    if (!commentState.inComment) {
+      const open = raw.match(/^\s*(`{3,}|~{3,})(.*)$/);
+      if (open && (open[1][0] === "~" || !open[2].includes("`"))) {
+        fenceChar = open[1][0];
+        fenceLen = open[1].length;
+        return;
+      }
+    }
+    // Blank out inline code, HTML/Obsidian comments, and existing links while preserving exact offsets.
+    const masked = maskInlineAndHtmlComments(raw, commentState)
+      .replace(/\[\[[^\]]*\]\]|\[[^\]]*\]\([^)]*\)|%%.*?%%/g, (m) => " ".repeat(m.length));
+    for (const re of patterns) {
+      re.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(masked)) !== null) {
+        out.push({ line, start: match.index, end: match.index + match[0].length });
       }
     }
   });
@@ -245,7 +327,11 @@ export class BacklinksView extends FollowView {
         const batch = candidates.slice(i, i + 24);
         const texts = await Promise.all(batch.map((f) => this.app.vault.cachedRead(f).catch(() => "")));
         if (seq !== this.seq) return;
-        batch.forEach((f, j) => { const ms = findUnlinkedMentions(texts[j], names); if (ms.length) found.push({ f, ms, lines: texts[j].split("\n") }); });
+        batch.forEach((f, j) => {
+          const { body, lineOffset } = bodyWithoutFrontmatter(texts[j]);
+          const ms = dedupeMentions(findUnlinkedMentions(body, names)).map((m) => ({ ...m, line: m.line + lineOffset }));
+          if (ms.length) found.push({ f, ms, lines: texts[j].split("\n") });
+        });
       }
       list.empty();
       sec.flair.setText(String(found.length));
@@ -378,16 +464,14 @@ export class OutgoingLinksView extends FollowView {
         const names = [f.basename, ...(Array.isArray(aliases) ? aliases : typeof aliases === "string" ? [aliases] : [])];
         for (const n of names) if (typeof n === "string" && n.trim().length > 1) { const k = n.trim().toLowerCase(); (byName.get(k) ?? byName.set(k, []).get(k)!).push(f); }
       }
-      const body = text.slice(getFrontMatterInfo(text).contentStart), offset = text.slice(0, text.length - body.length).split("\n").length - 1;
+      const { body, lineOffset, lines: bodyLines } = bodyWithoutFrontmatter(text);
       const hits = new Map<TFile, Mention[]>();
       // Overlapping names ("Start", "Start here"): keep the longest match.
-      const found = findUnlinkedMentions(body, [...byName.keys()]).sort((a, b) => a.line - b.line || a.start - b.start || b.end - a.end);
-      const kept: Mention[] = [];
-      for (const m of found) { const p = kept[kept.length - 1]; if (!p || p.line !== m.line || m.start >= p.end) kept.push(m); }
+      const kept = dedupeMentions(findUnlinkedMentions(body, [...byName.keys()]));
       for (const m of kept) {
-        const name = body.split("\n")[m.line].slice(m.start, m.end).toLowerCase();
+        const name = bodyLines[m.line].slice(m.start, m.end).toLowerCase();
         const target = byName.get(name)?.[0];
-        if (target) (hits.get(target) ?? hits.set(target, []).get(target)!).push({ ...m, line: m.line + offset });
+        if (target) (hits.get(target) ?? hits.set(target, []).get(target)!).push({ ...m, line: m.line + lineOffset });
       }
       flair.setText(String(hits.size));
       if (!hits.size) { kids.createDiv({ cls: "pane-empty", text: "No unlinked mentions found." }); return; }
