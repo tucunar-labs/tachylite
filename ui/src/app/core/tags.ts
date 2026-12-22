@@ -1,7 +1,7 @@
 // Tags core view ("tag-pane"): nested tag tree from metadataCache.getTags().
 import { Menu, Notice, type App, type WorkspaceLeaf } from "../../obsidian";
 import { promptText } from "../dialogs";
-import { renameTag, validateTagName } from "./tagRename";
+import { foldTag, renameTag, validateTagName } from "./tagRename";
 import { activateView, addCommand, PanelView, whileCoreEnabled, type CoreModule } from "./util";
 import { collapseIcon, naturalCompare, navButton, navHeader } from "./panel";
 import { copyText } from "../files";
@@ -20,7 +20,7 @@ export function buildTagTree(tags: Record<string, number>, sort: TagSort = "alph
     let level = roots, path = "";
     parts.forEach((part, i) => {
       path = path ? `${path}/${part}` : part;
-      const key = path.toLowerCase();
+      const key = foldTag(path);
       let node = index.get(key);
       if (!node) { node = { name: part, full: path, own: 0, total: 0, children: [] }; index.set(key, node); level.push(node); }
       node.total += count;
@@ -52,7 +52,7 @@ export class TagView extends PanelView {
   getState(): Record<string, unknown> { return { sortOrder: this.sortOrder, expanded: [...this.expanded] }; }
   async setState(s: any): Promise<void> {
     if (s?.sortOrder === "alphabetical" || s?.sortOrder === "frequency") this.sortOrder = s.sortOrder;
-    if (Array.isArray(s?.expanded)) this.expanded = new Set(s.expanded.filter((x: unknown) => typeof x === "string"));
+    if (Array.isArray(s?.expanded)) this.expanded = new Set(s.expanded.filter((x: unknown): x is string => typeof x === "string").map(foldTag));
     if (this.containerEl2) this.refresh();
   }
 
@@ -75,7 +75,7 @@ export class TagView extends PanelView {
   }
   toggleCollapseAll(): void {
     const all = new Set<string>();
-    const walk = (l: TagNode[]) => l.forEach((n) => { if (n.children.length) { all.add(n.full.toLowerCase()); walk(n.children); } });
+    const walk = (l: TagNode[]) => l.forEach((n) => { if (n.children.length) { all.add(foldTag(n.full)); walk(n.children); } });
     walk(this.tree);
     if (this.expanded.size) this.expanded.clear(); else this.expanded = all;
     this.app.workspace.requestSaveLayout();
@@ -94,7 +94,7 @@ export class TagView extends PanelView {
   }
 
   private renderNode(n: TagNode, into: HTMLElement): void {
-    const key = n.full.toLowerCase();
+    const key = foldTag(n.full);
     const open = this.expanded.has(key);
     const hasKids = n.children.length > 0;
     const item = into.createDiv({ cls: "tree-item" + (hasKids && !open ? " is-collapsed" : "") });
@@ -131,10 +131,13 @@ export class TagView extends PanelView {
   }
 
   async rename(tag: string): Promise<void> {
-    const to = await promptText(this.app, { title: `Rename #${tag}`, value: tag, cta: "Rename", validate: validateTagName });
-    if (to === null || to.replace(/^#/, "") === tag) return;
-    const n = await renameTag(this.app, tag, to);
-    new Notice(`Renamed #${tag} to #${to.replace(/^#/, "")} in ${n} note${n === 1 ? "" : "s"}.`);
+    const from = tag.replace(/^#/, "");
+    const to = await promptText(this.app, { title: `Rename #${from}`, value: from, cta: "Rename", validate: validateTagName });
+    if (to === null) return;
+    const next = to.replace(/^#/, "");
+    if (next === from) return;
+    const n = await renameTag(this.app, from, next);
+    new Notice(`Renamed #${from} to #${next} in ${n} note${n === 1 ? "" : "s"}.`);
     this.refresh();
   }
 
