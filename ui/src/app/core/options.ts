@@ -59,20 +59,37 @@ export function resolveTemplateOption(app: App, v: unknown, what: string): TFile
 export const DEFAULT_DATE_FORMAT = "YYYY-MM-DD";
 export const DEFAULT_TIME_FORMAT = "HH:mm";
 
+/** Non-empty trimmed Moment format string from a settings value, else `fallback`. */
+export function formatOption(v: unknown, fallback: string): string {
+  return typeof v === "string" && v.trim() ? v.trim() : fallback;
+}
+
 /**
- * Template variables as the core plugins expand them: every `{{key}}` of `vars` (case-insensitive), then
- * `{{date}}`, `{{time}}` and `{{date:FORMAT}}` / `{{time:FORMAT}}`, all from one timestamp.
+ * Template variables as the core plugins expand them: every `{{key}}` of `vars` (case-insensitive), plus
+ * `{{date}}`, `{{time}}` and `{{date:FORMAT}}` / `{{time:FORMAT}}`, all in a single pass from one timestamp
+ * so substituted values are never re-expanded.
  */
 export function expandVariables(text: string, vars: Record<string, string>, fmt: { dateFormat?: string; timeFormat?: string } = {}, when?: moment.Moment): string {
+  const map = new Map<string, string>();
   for (const [k, val] of Object.entries(vars)) {
-    const re = new RegExp(`\\{\\{${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\}\\}`, "gi");
-    text = text.replace(re, () => val);
+    if (!k) continue;
+    const lc = k.toLowerCase();
+    if (!map.has(lc)) map.set(lc, val);
   }
+  const keys = [...map.keys()].sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(`\\{\\{(${[...keys, "(?:date|time)(?::.*?)?"].join("|")})\\}\\}`, "gi");
+  const dateFmt = formatOption(fmt.dateFormat, DEFAULT_DATE_FORMAT);
+  const timeFmt = formatOption(fmt.timeFormat, DEFAULT_TIME_FORMAT);
   let now: moment.Moment | null = when ?? null;
-  return text.replace(/\{\{(date|time)(?::(.*?))?\}\}/gi, (_m, kind: string, f?: string) => {
+  return text.replace(re, (match, token: string) => {
+    const lower = token.toLowerCase();
+    if (map.has(lower)) return map.get(lower)!;
+    const sep = token.indexOf(":");
+    const kind = (sep < 0 ? token : token.slice(0, sep)).toLowerCase();
+    const f = sep < 0 ? "" : token.slice(sep + 1);
     now ??= moment();
-    if (f) return now.format(f);
-    return kind.toLowerCase() === "date" ? now.format(fmt.dateFormat || DEFAULT_DATE_FORMAT) : now.format(fmt.timeFormat || DEFAULT_TIME_FORMAT);
+    if (f && f.trim()) return now.format(f);
+    return now.format(kind === "date" ? dateFmt : timeFmt);
   });
 }
 
@@ -90,11 +107,15 @@ export function splitFrontmatter(text: string): { props: Record<string, any>; bo
 /** Merge `src` properties into `dst`: lists are joined without duplicates, objects merge, other values win unless null. */
 export function mergeProperties(dst: Record<string, any>, src: Record<string, any>): Record<string, any> {
   for (const [k, v] of Object.entries(src)) {
-    const cur = dst[k];
-    if (cur === undefined || cur === null || cur === "" || cur === false || cur === 0) dst[k] = v;
+    if (k === "__proto__") continue;
+    const has = Object.prototype.hasOwnProperty.call(dst, k);
+    const cur = has ? dst[k] : undefined;
+    if (cur === undefined || cur === null) dst[k] = v;
+    else if (v === null || v === undefined) continue;
+    else if (cur === "" || cur === false || cur === 0) dst[k] = v;
     else if (Array.isArray(cur) && Array.isArray(v)) dst[k] = [...new Set([...cur, ...v])];
-    else if (typeof cur === "object" && !Array.isArray(cur) && v && typeof v === "object" && !Array.isArray(v)) mergeProperties(cur, v);
-    else if (v !== null) dst[k] = v;
+    else if (typeof cur === "object" && !Array.isArray(cur) && typeof v === "object" && !Array.isArray(v)) mergeProperties(cur, v);
+    else dst[k] = v;
   }
   return dst;
 }
