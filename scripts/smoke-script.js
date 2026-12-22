@@ -375,5 +375,101 @@ await step("graph-screenshot", async () => {
   if (!info.startsWith("OK ")) { log("FAIL graph clipboard png: " + info.trim()); await ipc.quitApp(); throw new Error("smoke: graph clipboard"); }
 });
 
+await step("webviewer", async () => {
+  const plugin = app.internalPlugins.getPluginById("webviewer");
+  if (!plugin || plugin.enabled) { log("FAIL webviewer should start disabled: " + JSON.stringify(plugin?.enabled)); await ipc.quitApp(); throw new Error("smoke: webviewer initial state"); }
+  await plugin.enable();
+  await until("webviewer command registered", () => app.commands.findCommand("webviewer:open"));
+  await until("webviewer ribbon icon", () => document.querySelector('.side-dock-ribbon-action[aria-label="Open web viewer"]'));
+  cmd("webviewer:open");
+  const leaf = await until("webviewer leaf opened", () => app.workspace.getLeavesOfType("webviewer")[0]);
+  const view = leaf.view;
+  const input = await until("webviewer address bar", () => view.containerEl.querySelector("input.webviewer-address-input"));
+  const form = view.containerEl.querySelector("form.webviewer-address-form");
+  const backBtn = view.containerEl.querySelector('.webviewer-nav-button[aria-label="Back"]');
+  const forwardBtn = view.containerEl.querySelector('.webviewer-nav-button[aria-label="Forward"]');
+  const reloadBtn = view.containerEl.querySelector('.webviewer-nav-button[aria-label="Reload"]');
+  const externalBtn = view.containerEl.querySelector('.webviewer-nav-button[aria-label="Open in browser"]');
+  if (!form || !backBtn || !forwardBtn || !reloadBtn || !externalBtn) {
+    log("FAIL webviewer controls missing"); await ipc.quitApp(); throw new Error("smoke: webviewer controls");
+  }
+  if (!view.containerEl.querySelector(".webviewer-empty") || !backBtn.disabled || !forwardBtn.disabled || !reloadBtn.disabled || !externalBtn.disabled) {
+    log("FAIL webviewer initial empty state wrong"); await ipc.quitApp(); throw new Error("smoke: webviewer empty");
+  }
+  await sleep(150);
+  const tr = view.containerEl.querySelector(".webviewer-toolbar").getBoundingClientRect();
+  const ir = input.getBoundingClientRect();
+  if (!(tr.height > 20 && ir.width > 120 && ir.left >= tr.left && ir.right <= tr.right + 1)) {
+    log("FAIL webviewer toolbar layout " + JSON.stringify([tr.left, tr.right, tr.height, ir.left, ir.right, ir.width])); await ipc.quitApp(); throw new Error("smoke: webviewer layout");
+  }
+  await shot("webviewer-empty");
+  input.value = "example.com/smoke";
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await until("webviewer iframe created", () => view.containerEl.querySelector("iframe.webviewer-frame"));
+  const frame = view.containerEl.querySelector("iframe.webviewer-frame");
+  if (view.url !== "https://example.com/smoke" || input.value !== "https://example.com/smoke" || frame.getAttribute("src") !== "https://example.com/smoke") {
+    log("FAIL webviewer navigation state: " + JSON.stringify([view.url, input.value, frame.getAttribute("src")])); await ipc.quitApp(); throw new Error("smoke: webviewer nav");
+  }
+  if (!frame.getAttribute("sandbox") || frame.getAttribute("referrerpolicy") !== "no-referrer") {
+    log("FAIL webviewer iframe sandbox/referrerpolicy missing"); await ipc.quitApp(); throw new Error("smoke: webviewer sandbox");
+  }
+  if (!backBtn.disabled || !forwardBtn.disabled || reloadBtn.disabled || externalBtn.disabled) {
+    log("FAIL webviewer button states after first nav"); await ipc.quitApp(); throw new Error("smoke: webviewer buttons 1");
+  }
+  input.value = "127.0.0.1:9999/local";
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await until("webviewer back enabled", () => !backBtn.disabled && view.url === "http://127.0.0.1:9999/local");
+  backBtn.click();
+  await until("webviewer navigated back", () => view.url === "https://example.com/smoke" && backBtn.disabled && !forwardBtn.disabled);
+  forwardBtn.click();
+  await until("webviewer navigated forward", () => view.url === "http://127.0.0.1:9999/local" && !backBtn.disabled && forwardBtn.disabled);
+  input.value = "javascript:alert(1)";
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await until("webviewer rejected non-http scheme", () => input.getAttribute("aria-invalid") === "true" && view.url === "http://127.0.0.1:9999/local");
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await until("webviewer escape reset input", () => !input.hasAttribute("aria-invalid") && input.value === "http://127.0.0.1:9999/local");
+  log("webviewer ok url=" + view.url + " sandbox=" + frame.getAttribute("sandbox"));
+  await shot("webviewer-open");
+  await plugin.disable();
+  await until("webviewer detached on disable", () => app.workspace.getLeavesOfType("webviewer").length === 0 && !app.commands.findCommand("webviewer:open"));
+});
+
+await step("format-converter", async () => {
+  await mk("ConvertMe.md", "- {{[[TODO]]}} smoke task\nRead ::this:: now.\n");
+  const plugin = app.internalPlugins.getPluginById("markdown-importer");
+  if (!plugin || plugin.enabled) { log("FAIL format converter should start disabled: " + JSON.stringify(plugin?.enabled)); await ipc.quitApp(); throw new Error("smoke: converter initial state"); }
+  await plugin.enable();
+  await until("format converter command registered", () => app.commands.findCommand("markdown-importer:open"));
+  await until("format converter ribbon icon", () => document.querySelector('.side-dock-ribbon-action[aria-label="Open format converter"]'));
+  cmd("markdown-importer:open");
+  const modal = await until("FormatConverterModal opened", () => document.querySelector(".modal.mod-format-converter"));
+  const previewBtn = [...modal.querySelectorAll(".modal-button-container button")].find((b) => b.textContent === "Preview");
+  const convertBtn = [...modal.querySelectorAll(".modal-button-container button")].find((b) => b.textContent === "Convert");
+  const cancelBtn = [...modal.querySelectorAll(".modal-button-container button")].find((b) => b.textContent === "Cancel");
+  if (!previewBtn || !convertBtn || !cancelBtn) { log("FAIL format converter modal buttons missing"); await ipc.quitApp(); throw new Error("smoke: converter buttons"); }
+  previewBtn.click();
+  const summary = await until("format converter preview summary", () => modal.querySelector(".format-converter-summary")?.textContent);
+  const item = await until("format converter preview item", () => modal.querySelector('.format-converter-item[data-path="ConvertMe.md"]'));
+  const removed = item.querySelector(".diff-line.mod-removed")?.textContent ?? "";
+  const added = item.querySelector(".diff-line.mod-added")?.textContent ?? "";
+  if (!/would change/.test(summary) || !/\{\{\[\[TODO\]\]\}\}/.test(removed) || !/- \[ \]/.test(added)) {
+    log("FAIL format converter preview content wrong: " + JSON.stringify({ summary, removed, added })); await ipc.quitApp(); throw new Error("smoke: converter preview");
+  }
+  const unchanged = await app.vault.read(app.vault.getFileByPath("ConvertMe.md"));
+  if (!unchanged.includes("{{[[TODO]]}}") || !unchanged.includes("::this::")) {
+    log("FAIL format converter preview mutated the vault"); await ipc.quitApp(); throw new Error("smoke: converter mutated");
+  }
+  const mr = modal.getBoundingClientRect();
+  if (!(mr.width > 200 && mr.height > 150 && mr.top >= -1 && mr.bottom <= window.innerHeight + 1)) {
+    log("FAIL format converter modal layout " + JSON.stringify([mr.top, mr.bottom, mr.width, mr.height, window.innerHeight])); await ipc.quitApp(); throw new Error("smoke: converter layout");
+  }
+  log("format-converter preview: " + summary);
+  await shot("format-converter-preview");
+  cancelBtn.click();
+  await until("format converter modal closed", () => !document.querySelector(".modal.mod-format-converter"));
+  await plugin.disable();
+  await until("format converter command removed on disable", () => !app.commands.findCommand("markdown-importer:open"));
+});
+
 log("DONE");
 await ipc.quitApp();

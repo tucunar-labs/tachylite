@@ -40,7 +40,7 @@ dump plugin in `tools/obsidian-dump/` run inside a real Obsidian (steps in its R
 - Checked against the real app while here: Backlinks in document in the editing view sits after the text and its bottom
   padding (inside `.cm-sizer` there, directly in the scroller here), so the position is the same.
 
-### 3. Web viewer and Format converter core plugins (implemented in happy-dom)
+### 3. Web viewer and Format converter core plugins (done, verified in real window on Linux)
 - **Web viewer (`webviewer`):** enabled/disabled in Settings > Core plugins (off by default, matching `core-plugins.json` and
   Obsidian 1.14.4's reference dump). Opens a `webviewer` tab with a navigation/address bar (Back, Forward, Reload, URL input
   normalizing bare domains to `https://` and loopback hosts to `http://`, rejecting non-http(s) schemes, Open in browser),
@@ -50,8 +50,15 @@ dump plugin in `tools/obsidian-dump/` run inside a real Obsidian (steps in its R
   `referrerpolicy="no-referrer"`), so sites sending `X-Frame-Options` or restrictive CSP `frame-ancestors` refuse to embed and
   need **Open in browser**.
   - Verified how: **tested in happy-dom** (`ui/test/app.webviewer.test.ts`, `ui/test/app.core-plugins-tab.test.ts`,
-    `ui/test/styles.contract.test.ts`, `ui/test/compat.reference.test.ts`). **Not yet checked in the real window**
-    (`scripts/smoke.sh` step still pending) and not compared against Obsidian with `webviewer` enabled.
+    `ui/test/styles.contract.test.ts`, `ui/test/compat.reference.test.ts`) and **seen in the real Linux WebKitGTK window**
+    by `scripts/smoke.sh` (step `webviewer`; screenshots `webviewer-empty.png` and `webviewer-open.png`). Verified initial
+    disabled state, enabling the plugin, command and ribbon registration, opening the tab, toolbar layout and empty state,
+    address bar normalization (`example.com/smoke` -> `https://example.com/smoke`, `127.0.0.1:9999/local` ->
+    `http://127.0.0.1:9999/local`), sandboxed `<iframe>` attributes (`allow-scripts allow-same-origin allow-forms allow-popups`,
+    `referrerpolicy="no-referrer"`), Back/Forward button states and navigation, rejecting `javascript:alert(1)` (`aria-invalid` +
+    notice), Escape reset, and leaf/command cleanup on disable. **Not verified:** live page rendering inside the iframe (the
+    smoke step does not serve HTTP on port 9999 or rely on external network), macOS/Windows, or comparison against Obsidian
+    with `webviewer` enabled.
 - **Format converter (`markdown-importer`, default off):** implemented in `ui/src/app/core/formatConverter.ts` with pure
   conversions (Roam `{{[[TODO]]}}`/`{{[[DONE]]}}` -> `- [ ]`/`- [x]`, Bear `::highlight::` -> `==highlight==`, HTML
   `<b>`/`<strong>`/`<i>`/`<em>`/`<a>` -> Markdown, and wikilink `[[note|alias]]` <-> `[alias](note.md)`), preserving YAML
@@ -59,8 +66,13 @@ dump plugin in `tools/obsidian-dump/` run inside a real Obsidian (steps in its R
   button and `markdown-importer:open` command. Note: Obsidian 1.14.4's `corePlugins` reference dump no longer lists
   `markdown-importer`, so enabling it introduces `markdown-importer` / `markdown-importer:open` in the reference diff.
   (`app:migrate-frontmatter` remains out of scope.)
-  - Verified how: **tested in happy-dom** (`ui/test/app.format-converter.test.ts`, `ui/test/app.core-plugins-tab.test.ts`);
-    **not yet checked in the real window** (`scripts/smoke.sh`).
+  - Verified how: **tested in happy-dom** (`ui/test/app.format-converter.test.ts`, `ui/test/app.core-plugins-tab.test.ts`) and
+    **seen in the real Linux WebKitGTK window** by `scripts/smoke.sh` (step `format-converter`; screenshot
+    `format-converter-preview.png`). Verified initial disabled state, enabling the plugin, command and ribbon registration,
+    opening `FormatConverterModal`, modal layout fitting the viewport, clicking **Preview** (`1 of 9 notes would change (2
+    replacements).` for `ConvertMe.md` with `- {{[[TODO]]}} smoke task` -> `- [ ] smoke task` diff), preview leaving the
+    note untouched on disk, closing via **Cancel**, and command cleanup on disable. **Not verified:** clicking **Convert** in
+    the real window or running on macOS/Windows.
 
 ### 4. Verify the new features in the real window (done, with gaps)
 - `scripts/smoke.sh` now drives the real window through: table commands, coloured highlights, Rename this heading, the
