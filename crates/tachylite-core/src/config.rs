@@ -25,6 +25,7 @@ pub const CORE_PLUGINS: &[(&str, bool)] = &[
     ("slash-command", false),
     ("editor-status", true),
     ("bookmarks", true),
+    ("markdown-importer", false),
     ("zk-prefixer", false),
     ("random-note", false),
     ("outline", true),

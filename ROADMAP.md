@@ -40,7 +40,7 @@ dump plugin in `tools/obsidian-dump/` run inside a real Obsidian (steps in its R
 - Checked against the real app while here: Backlinks in document in the editing view sits after the text and its bottom
   padding (inside `.cm-sizer` there, directly in the scroller here), so the position is the same.
 
-### 3. Web viewer and Format converter core plugins (Web viewer implemented in happy-dom; Format converter still open)
+### 3. Web viewer and Format converter core plugins (implemented in happy-dom)
 - **Web viewer (`webviewer`):** enabled/disabled in Settings > Core plugins (off by default, matching `core-plugins.json` and
   Obsidian 1.14.4's reference dump). Opens a `webviewer` tab with a navigation/address bar (Back, Forward, Reload, URL input
   normalizing bare domains to `https://` and loopback hosts to `http://`, rejecting non-http(s) schemes, Open in browser),
@@ -52,7 +52,15 @@ dump plugin in `tools/obsidian-dump/` run inside a real Obsidian (steps in its R
   - Verified how: **tested in happy-dom** (`ui/test/app.webviewer.test.ts`, `ui/test/app.core-plugins-tab.test.ts`,
     `ui/test/styles.contract.test.ts`, `ui/test/compat.reference.test.ts`). **Not yet checked in the real window**
     (`scripts/smoke.sh` step still pending) and not compared against Obsidian with `webviewer` enabled.
-- **Format converter:** not built (not in the 1.14.4 core plugins list; `app:migrate-frontmatter` remains out of scope).
+- **Format converter (`markdown-importer`, default off):** implemented in `ui/src/app/core/formatConverter.ts` with pure
+  conversions (Roam `{{[[TODO]]}}`/`{{[[DONE]]}}` -> `- [ ]`/`- [x]`, Bear `::highlight::` -> `==highlight==`, HTML
+  `<b>`/`<strong>`/`<i>`/`<em>`/`<a>` -> Markdown, and wikilink `[[note|alias]]` <-> `[alias](note.md)`), preserving YAML
+  frontmatter, fenced code blocks and inline code. Exposes a preview-and-apply modal for the vault or active note, ribbon
+  button and `markdown-importer:open` command. Note: Obsidian 1.14.4's `corePlugins` reference dump no longer lists
+  `markdown-importer`, so enabling it introduces `markdown-importer` / `markdown-importer:open` in the reference diff.
+  (`app:migrate-frontmatter` remains out of scope.)
+  - Verified how: **tested in happy-dom** (`ui/test/app.format-converter.test.ts`, `ui/test/app.core-plugins-tab.test.ts`);
+    **not yet checked in the real window** (`scripts/smoke.sh`).
 
 ### 4. Verify the new features in the real window (done, with gaps)
 - `scripts/smoke.sh` now drives the real window through: table commands, coloured highlights, Rename this heading, the

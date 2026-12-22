@@ -24,7 +24,7 @@ beforeEach(() => {
 afterEach(async () => { await session?.stop(); session = null; v.cleanup(); document.body.innerHTML = ""; });
 
 describe("core plugins tab", () => {
-  it("marks unavailable plugins disabled and lets Web viewer be toggled", async () => {
+  it("marks unavailable plugins disabled and lets Web viewer and Format converter be toggled", async () => {
     session = await startSession((await v.backend("vault_info")) as any, document.body.appendChild(document.createElement("div")));
     const el = (await show(session.app, "core-plugins")).containerEl;
     for (const id of ["sync", "publish", "footnotes"]) {
@@ -38,13 +38,15 @@ describe("core plugins tab", () => {
     }
     // At least the two that every vault lists, so the loop above cannot pass vacuously.
     expect(el.querySelectorAll(".core-plugin-item.is-unavailable").length).toBeGreaterThan(1);
-    // Web viewer is now available (off by default, toggleable).
-    const wv = el.querySelector<HTMLElement>('.core-plugin-item[data-plugin-id="webviewer"]')!;
-    expect(wv).toBeTruthy();
-    expect(wv.classList.contains("is-unavailable")).toBe(false);
-    const wvToggle = wv.querySelector<HTMLElement>(".checkbox-container")!;
-    expect(wvToggle.classList.contains("is-disabled")).toBe(false);
-    expect(wvToggle.classList.contains("is-enabled")).toBe(false);
+    // Web viewer and Format converter are both available (off by default, toggleable).
+    for (const id of ["webviewer", "markdown-importer"]) {
+      const item = el.querySelector<HTMLElement>(`.core-plugin-item[data-plugin-id="${id}"]`)!;
+      expect(item, id).toBeTruthy();
+      expect(item.classList.contains("is-unavailable"), id).toBe(false);
+      const toggle = item.querySelector<HTMLElement>(".checkbox-container")!;
+      expect(toggle.classList.contains("is-disabled"), id).toBe(false);
+      expect(toggle.classList.contains("is-enabled"), id).toBe(false);
+    }
     // Plugins that exist are untouched.
     expect(el.querySelector('.core-plugin-item[data-plugin-id="graph"]')?.classList.contains("is-unavailable")).toBe(false);
   });
