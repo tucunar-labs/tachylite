@@ -1,7 +1,7 @@
 // Pure helpers of the Templates / Daily notes / Note composer / Word count core plugins.
 import moment from "moment";
 import { describe, expect, it } from "vitest";
-import { expandVariables, frontmatterBlock, mergeProperties, splitFrontmatter } from "../src/app/core/options";
+import { expandVariables, formatOption, frontmatterBlock, mergeProperties, splitFrontmatter } from "../src/app/core/options";
 import { applyEdits, cleanTitle, headingRange, joinNoteText, relink } from "../src/app/core/noteComposer";
 import { countWords, stripFrontmatter } from "../src/app/core/wordCount";
 import { dateFormatProblem } from "../src/app/core/dailyNotes";
@@ -16,6 +16,31 @@ describe("template variables", () => {
     expect(expandVariables("{{date:YYYY [week] W}} {{time:ss}} {{Date:dddd}}", {}, {}, at)).toBe("2024 week 10 00 Tuesday");
     expect(expandVariables("{{ title }} {{content}}", { content: "$& body" }, {}, at)).toBe("{{ title }} $& body"); // no inner spaces; no $-patterns
   });
+
+  it("expands in a single pass so substituted values are never re-expanded", () => {
+    expect(expandVariables("# {{title}} | {{date}}", { title: "Log {{date}} {{time:HH}}" }, {}, at)).toBe("# Log {{date}} {{time:HH}} | 2024-03-05");
+    expect(expandVariables("{{fromTitle}} -> {{newTitle}}\n{{content}}", {
+      fromTitle: "{{newTitle}}",
+      newTitle: "{{content}}",
+      content: "Literal {{date}} and {{TITLE}}",
+    }, {}, at)).toBe("{{newTitle}} -> {{content}}\nLiteral {{date}} and {{TITLE}}");
+    expect(expandVariables("{{a}} {{b}}", { a: "{{b}}", b: "X" }, {}, at)).toBe("{{b}} X");
+  });
+
+  it("handles precedence, empty/whitespace/non-string formats, empty keys, prototype names, unclosed tokens, and Unicode", () => {
+    expect(expandVariables("{{date}} {{DATE}} {{date:YYYY}}", { date: "CUSTOM" }, {}, at)).toBe("CUSTOM CUSTOM 2024");
+    expect(expandVariables("{{date:custom}} {{date:YYYY}}", { "date:custom": "X" }, {}, at)).toBe("X 2024");
+    expect(expandVariables("{{date}} {{date:}} {{date:   }} {{time}}", {}, { dateFormat: "   ", timeFormat: 123 as any }, at)).toBe("2024-03-05 2024-03-05 2024-03-05 14:07");
+    expect(formatOption("  DD/MM  ", "YYYY-MM-DD")).toBe("DD/MM");
+    expect(formatOption("   ", "YYYY-MM-DD")).toBe("YYYY-MM-DD");
+    expect(formatOption(42, "HH:mm")).toBe("HH:mm");
+    expect(expandVariables("{{}} {{constructor}} {{toString}} {{__proto__}}", { "": "BAD", title: "ok" }, {}, at)).toBe("{{}} {{constructor}} {{toString}} {{__proto__}}");
+    expect(expandVariables("{{date:YYYY-MM\n{{time}}", {}, {}, at)).toBe("{{date:YYYY-MM\n14:07");
+    expect(expandVariables("{{a.b+c}} {{title}}", { "a.b+c": "dot", title: "Café 日本語 📝" }, {}, at)).toBe("dot Café 日本語 📝");
+    expect(expandVariables("{{date:YYYY年MM月DD日}} {{time:HH:mm [🚀]}}", {}, {}, at)).toBe("2024年03月05日 14:07 🚀");
+    expect(expandVariables("{{date:[$&] YYYY}}", {}, {}, at)).toBe("$& 2024");
+    expect(expandVariables("{{{title}}}", { title: "Note" }, {}, at)).toBe("{Note}");
+  });
 });
 
 describe("properties merge", () => {
@@ -26,6 +51,15 @@ describe("properties merge", () => {
     const m = mergeProperties({ tags: ["a"], title: "keep?", empty: null, nested: { x: 1 } }, { tags: ["a", "b"], title: "tpl", empty: "set", nested: { y: 2 }, nu: null, fresh: 3 });
     expect(m).toEqual({ tags: ["a", "b"], title: "tpl", empty: "set", nested: { x: 1, y: 2 }, nu: null, fresh: 3 });
     expect(mergeProperties({ a: "x" }, { a: null })).toEqual({ a: "x" });
+    expect(mergeProperties({ flag: false, count: 0, text: "" }, { flag: null, count: null, text: null })).toEqual({ flag: false, count: 0, text: "" });
+    expect(mergeProperties({ flag: false, count: 0, text: "" }, { flag: true, count: 5, text: "hi" })).toEqual({ flag: true, count: 5, text: "hi" });
+    const srcProto = Object.defineProperty({}, "__proto__", { value: { polluted: true }, enumerable: true });
+    const safeDst: Record<string, any> = { a: 1 };
+    mergeProperties(safeDst, srcProto);
+    expect(Object.getPrototypeOf(safeDst)).toBe(Object.prototype);
+    expect((safeDst as any).polluted).toBeUndefined();
+    expect(mergeProperties({}, { toString: "custom" })).toEqual({ toString: "custom" });
+    expect(mergeProperties({}, { toString: null })).toEqual({ toString: null });
     expect(frontmatterBlock({})).toBe("");
     expect(frontmatterBlock({ a: 1, t: ["x"] })).toBe("---\na: 1\nt:\n  - x\n---\n");
   });
@@ -75,6 +109,11 @@ describe("word count rules", () => {
     expect(dateFormatProblem("YYYY-MM-DD")).toBe("");
     expect(dateFormatProblem("YYYY/MM/YYYY-MM-DD")).toBe("");
     expect(dateFormatProblem("/YYYY")).not.toBe("");
+    expect(dateFormatProblem("YYYY/MM/")).not.toBe("");
+    expect(dateFormatProblem("YYYY//MM/DD")).not.toBe("");
+    expect(dateFormatProblem("../YYYY-MM-DD")).not.toBe("");
+    expect(dateFormatProblem("YYYY:MM/YYYY-MM-DD")).not.toBe("");
     expect(dateFormatProblem("HH:mm")).not.toBe("");
+    expect(dateFormatProblem("YYYY [unclosed")).not.toBe("");
   });
 });

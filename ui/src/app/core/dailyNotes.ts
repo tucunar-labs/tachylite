@@ -3,14 +3,13 @@
 // Community plugins (Calendar, Periodic Notes) read the same `instance.options` object.
 import moment from "moment";
 import { Keymap, Notice, Setting, TFile, TFolder, type App } from "../../obsidian";
-import { CoreOptionsTab, DEFAULT_DATE_FORMAT, coreOptions, coreRibbon, expandVariables, folderOption, resolveTemplateOption, saveOptions, whileCoreTab } from "./options";
+import { CoreOptionsTab, DEFAULT_DATE_FORMAT, coreOptions, coreRibbon, expandVariables, folderOption, formatOption, resolveTemplateOption, saveOptions, whileCoreTab } from "./options";
 import { addCommand, coreEnabled, whileCoreEnabled, type CoreModule } from "./util";
 
 const ID = "daily-notes";
 
 export function dailyNoteFormat(app: App): string {
-  const f = coreOptions(app, ID).format;
-  return typeof f === "string" && f.trim() ? f.trim() : DEFAULT_DATE_FORMAT;
+  return formatOption(coreOptions(app, ID).format, DEFAULT_DATE_FORMAT);
 }
 
 /** The configured folder ("" = none set), and the folder daily notes are searched in (root when none is set). */
@@ -19,9 +18,12 @@ function dailyFolder(app: App): { setting: string; folder: TFolder | null } {
   return { setting, folder: setting ? app.vault.getFolderByPath(setting) : app.vault.getRoot() };
 }
 
-/** Vault path of the daily note for `when`, or null when the configured folder does not exist. */
+/** Vault path of the daily note for `when`, or null when the configured folder does not exist or the path is invalid. */
 export function dailyNotePath(app: App, when = moment()): string | null {
+  if (!when.isValid()) return null;
   const name = when.format(dailyNoteFormat(app)).trim();
+  const segments = name.split("/");
+  if (!name || segments.some((s) => !s || s === "." || s === ".." || /[\\:*?"<>|]/.test(s))) return null;
   const { setting } = dailyFolder(app);
   let dir: string;
   if (setting) {
@@ -37,7 +39,12 @@ export function dailyNotePath(app: App, when = moment()): string | null {
 /** Find or create the daily note for `when` (expanding the template on creation). */
 export async function getDailyNote(app: App, when = moment()): Promise<TFile | null> {
   const path = dailyNotePath(app, when);
-  if (!path) { new Notice(`Failed to find the daily notes folder "${coreOptions(app, ID).folder}". Create it or change it in Settings > Daily notes.`); return null; }
+  if (!path) {
+    const { setting, folder } = dailyFolder(app);
+    if (setting && !folder) new Notice(`Failed to find the daily notes folder "${coreOptions(app, ID).folder}". Create it or change it in Settings > Daily notes.`);
+    else new Notice(`Invalid daily note date format "${dailyNoteFormat(app)}".`);
+    return null;
+  }
   const hit = app.vault.getAbstractFileByPathInsensitive(path);
   if (hit) return hit instanceof TFile ? hit : null;
   let content = "";
@@ -45,7 +52,7 @@ export async function getDailyNote(app: App, when = moment()): Promise<TFile | n
   const tpl = resolveTemplateOption(app, tplOpt, "Daily note template");
   if (tpl === null) return null;
   const title = when.format(dailyNoteFormat(app)).trim(); // the formatted name, subfolders included
-  if (tpl) content = expandVariables(await app.vault.cachedRead(tpl), { title });
+  if (tpl) content = expandVariables(await app.vault.cachedRead(tpl), { title }, {}, when);
   const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   try {
     if (dir && !app.vault.getFolderByPath(dir)) await app.vault.createFolder(dir);
@@ -103,8 +110,11 @@ function currentDate(app: App): number | null {
 export function dateFormatProblem(fmt: string): string {
   if (!fmt) return "";
   if (fmt.startsWith("/")) return "The format can't start with a slash.";
+  if (fmt.endsWith("/")) return "The format can't end with a slash.";
   const sample = moment().format(fmt);
-  if (/[\\:*?"<>|]/.test(sample.slice(sample.lastIndexOf("/") + 1))) return "The resulting file name contains characters that are not allowed.";
+  const segments = sample.split("/");
+  if (segments.some((s) => !s || s === "." || s === "..")) return "The format produces an invalid path segment.";
+  if (segments.some((s) => /[\\:*?"<>|]/.test(s))) return "The resulting file name contains characters that are not allowed.";
   return moment(sample, fmt, true).isValid() ? "" : "This format can't be read back into a date.";
 }
 

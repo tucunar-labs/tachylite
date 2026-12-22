@@ -3,7 +3,7 @@
 import moment from "moment";
 import { FuzzySuggestModal, MarkdownView, Notice, Setting, TFile, TFolder, getFrontMatterInfo, type App, type Editor } from "../../obsidian";
 import {
-  CoreOptionsTab, DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT, coreOptions, coreRibbon, expandVariables, folderOption, frontmatterBlock, mergeProperties, splitFrontmatter, whileCoreTab,
+  CoreOptionsTab, DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT, coreOptions, coreRibbon, expandVariables, folderOption, formatOption, frontmatterBlock, mergeProperties, splitFrontmatter, whileCoreTab,
 } from "./options";
 import { addCommand, whileCoreEnabled, type CoreModule } from "./util";
 
@@ -45,8 +45,20 @@ export async function insertTemplateFile(app: App, tpl: TFile, editor: Editor, f
   if (from.line === 0 && from.ch === 0) { editor.replaceSelection(text); return; }
   let tplParts: ReturnType<typeof splitFrontmatter>;
   try { tplParts = splitFrontmatter(text); } catch { new Notice("The template's properties are not valid YAML."); return; }
+  if (!Object.keys(tplParts.props).length) { editor.replaceSelection(tplParts.body); return; }
+  const before = editor.getValue();
+  const beforeInfo = getFrontMatterInfo(before);
+  if (beforeInfo.exists && editor.posToOffset(from) < beforeInfo.contentStart) {
+    // Cursor is inside the note's frontmatter: merge properties and place the template body right after it
+    // instead of splicing body text into the YAML block.
+    let note: ReturnType<typeof splitFrontmatter>;
+    try { note = splitFrontmatter(before); } catch { new Notice("This note's properties are not valid YAML; the template's properties were not added."); editor.replaceSelection(tplParts.body); return; }
+    const merged = frontmatterBlock(mergeProperties(note.props, tplParts.props));
+    const end = Math.max(beforeInfo.contentStart, editor.posToOffset(editor.getCursor("to")));
+    editor.replaceRange(merged + tplParts.body, editor.offsetToPos(0), editor.offsetToPos(end));
+    return;
+  }
   editor.replaceSelection(tplParts.body);
-  if (!Object.keys(tplParts.props).length) return;
   const cur = editor.getValue();
   let note: ReturnType<typeof splitFrontmatter>;
   try { note = splitFrontmatter(cur); } catch { new Notice("This note's properties are not valid YAML; the template's properties were not added."); return; }
@@ -64,7 +76,11 @@ class TemplatePickerModal extends FuzzySuggestModal<TFile> {
     this.modalEl.addClass("mod-template-picker");
   }
   getItems(): TFile[] { return this.files; }
-  getItemText(f: TFile): string { return f.path.replace(/\.md$/i, "").slice(this.folder.length + 1); }
+  getItemText(f: TFile): string {
+    const base = f.path.replace(/\.md$/i, "");
+    const prefix = this.folder + "/";
+    return base.startsWith(prefix) ? base.slice(prefix.length) : base;
+  }
   onChooseItem(f: TFile): void { this.onPick(f); }
 }
 
@@ -76,14 +92,20 @@ export function openTemplatePicker(app: App): void {
   if (!files) return;
   const folder = folderOption(coreOptions(app, ID).folder);
   new TemplatePickerModal(app, files, folder, (f) => {
-    void insertTemplateFile(app, f, target.editor, target.view.file).then(() => target.editor.focus());
+    void insertTemplateFile(app, f, target.editor, target.view.file)
+      .then(() => target.editor.focus())
+      .catch((e) => new Notice(`Failed to insert template: ${String(e)}`));
   }).open();
 }
 
 /** Insert text at the cursor (not replacing the selection) and put the cursor after it. */
 function insertAtHead(editor: Editor, text: string): void {
   const head = editor.getCursor("head");
-  editor.transaction({ changes: [{ text, from: head }], selection: { from: { line: head.line, ch: head.ch + text.length } } });
+  const lines = text.split(/\r?\n/);
+  const to = lines.length === 1
+    ? { line: head.line, ch: head.ch + lines[0].length }
+    : { line: head.line + lines.length - 1, ch: lines[lines.length - 1].length };
+  editor.transaction({ changes: [{ text, from: head }], selection: { from: to } });
 }
 
 class TemplatesTab extends CoreOptionsTab {
@@ -114,8 +136,8 @@ export const templates: CoreModule = {
       const offs = [
         coreRibbon(app, ID, "lucide-files", "Insert template", () => openTemplatePicker(app)),
         addCommand(app, { id: "insert-template", name: "Templates: Insert template", icon: "lucide-copy", callback: () => openTemplatePicker(app) }),
-        addCommand(app, { id: "insert-current-date", name: "Templates: Insert current date", icon: "lucide-calendar-days", editorCallback: (e) => insertAtHead(e, moment().format(o().dateFormat || DEFAULT_DATE_FORMAT)) }),
-        addCommand(app, { id: "insert-current-time", name: "Templates: Insert current time", icon: "lucide-clock", editorCallback: (e) => insertAtHead(e, moment().format(o().timeFormat || DEFAULT_TIME_FORMAT)) }),
+        addCommand(app, { id: "insert-current-date", name: "Templates: Insert current date", icon: "lucide-calendar-days", editorCallback: (e) => insertAtHead(e, moment().format(formatOption(o().dateFormat, DEFAULT_DATE_FORMAT))) }),
+        addCommand(app, { id: "insert-current-time", name: "Templates: Insert current time", icon: "lucide-clock", editorCallback: (e) => insertAtHead(e, moment().format(formatOption(o().timeFormat, DEFAULT_TIME_FORMAT))) }),
       ];
       return () => offs.forEach((f) => f());
     });

@@ -3,7 +3,7 @@
 import moment from "moment";
 import { Setting, type App, type TFile } from "../../obsidian";
 import { newNote } from "../files";
-import { CoreOptionsTab, coreOptions, expandVariables, resolveTemplateOption, whileCoreTab } from "./options";
+import { CoreOptionsTab, coreOptions, expandVariables, formatOption, resolveTemplateOption, whileCoreTab } from "./options";
 import { addCommand, whileCoreEnabled, type CoreModule } from "./util";
 
 const ID = "zk-prefixer";
@@ -11,7 +11,7 @@ export const DEFAULT_PREFIX_FORMAT = "YYYYMMDDHHmm";
 
 /** Name of the next unique note (no extension), from the configured prefix format. */
 export function uniqueNoteName(app: App, when = moment()): string {
-  const fmt = String(coreOptions(app, ID).format ?? "").trim() || DEFAULT_PREFIX_FORMAT;
+  const fmt = formatOption(coreOptions(app, ID).format, DEFAULT_PREFIX_FORMAT);
   // File names cannot contain path separators or the characters the vault rejects, whatever the format produces.
   return when.format(fmt).replace(/[\\/:*?"<>|#^[\]]/g, "-").trim() || when.format(DEFAULT_PREFIX_FORMAT);
 }
