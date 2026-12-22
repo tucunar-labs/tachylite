@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootCore, tick, type Core } from "./helpers/core";
-import { SearchView, highlightTerms } from "../src/app/core/search";
+import { SearchView, firstMatchIndex, highlightTerms, snippet } from "../src/app/core/search";
 import { BacklinksView, OutgoingLinksView, findUnlinkedMentions } from "../src/app/core/links";
 import { TagView, buildTagTree } from "../src/app/core/tags";
 import { OutlineView, buildOutline, cleanHeading } from "../src/app/core/outline";
@@ -20,7 +20,16 @@ const hits = [
 ];
 beforeEach(async () => {
   searchArgs = [];
-  c = await bootCore(files, { vault_search: (a) => { searchArgs.push(a.query); return a.query === "boom" ? Promise.reject("backend exploded") : a.query === "none" ? [] : hits; } });
+  c = await bootCore(files, {
+    vault_search: (a) => {
+      searchArgs.push(a.query);
+      if (a.query === "boom") return Promise.reject("backend exploded");
+      if (a.query === "none") return [];
+      if (a.query === "malformed") return [{ path: "Home.md" }, { path: "Other.md", lines: [[0, "Plain mention of Target in prose."]] }];
+      if (a.query === "alpha OR Target") return [{ path: "Other.md", lines: [[0, "Plain mention of Target in prose."]] }];
+      return hits;
+    },
+  });
 });
 afterEach(async () => { await c.dispose(); });
 
@@ -90,6 +99,71 @@ describe("search", () => {
     await tick(10);
     expect(c.app.commands.findCommand("global-search:open")!.hotkeys![0]).toEqual({ modifiers: ["Mod", "Shift"], key: "f" });
     expect(document.activeElement).toBe(v.inputEl);
+  });
+
+  it("handles grouped metadata scopes, nested negations, quoted phrases, properties, regex delimiters and malformed queries", () => {
+    // Metadata scopes drop all terms inside groups, case-insensitively.
+    expect(highlightTerms('file:(a b) c')).toEqual(["c"]);
+    expect(highlightTerms('path:("my folder" archive) target')).toEqual(["target"]);
+    expect(highlightTerms('tag:(#a #b) FILE:note.md keep')).toEqual(["keep"]);
+    // Quoted phrases inside parens and text/case operators stay intact.
+    expect(highlightTerms('line:("foo bar" OR baz)')).toEqual(["foo bar", "baz"]);
+    expect(highlightTerms('("foo bar" OR "baz qux")')).toEqual(["foo bar", "baz qux"]);
+    expect(highlightTerms('match-case:("Hello World") ignore-case:(Foo -Bar)')).toEqual(["Hello World", "Foo"]);
+    // Nested negated groups and negated scopes suppress inner terms.
+    expect(highlightTerms("-(a (b c)) d")).toEqual(["d"]);
+    expect(highlightTerms('-(line:("a b")) c')).toEqual(["c"]);
+    expect(highlightTerms("-file:(x y) z")).toEqual(["z"]);
+    expect(highlightTerms("line:(a -b)")).toEqual(["a"]);
+    // Property filters respect quoted "]" and bare property: leaves the following word as a normal term (matching Rust search.rs).
+    expect(highlightTerms('[note:"a]b"] keep')).toEqual(["keep"]);
+    expect(highlightTerms('property:[tags:"x]y"] keep')).toEqual(["keep"]);
+    expect(highlightTerms("property:foo keep")).toEqual(["foo", "keep"]);
+    // Regexes require a delimiter after the closing slash; quoted slash strings stay literal.
+    expect(highlightTerms("/foo/bar keep")).toEqual(["/foo/bar", "keep"]);
+    expect(highlightTerms('"/a/b" keep')).toEqual(["/a/b", "keep"]);
+    expect(highlightTerms(String.raw`/a\/b/ keep`)).toEqual(["keep"]);
+    expect(highlightTerms("line:/foo/ keep")).toEqual(["keep"]);
+    expect(highlightTerms("match-case:/Foo/ keep")).toEqual(["keep"]);
+    // Quoted "OR", OR adjacency, unknown prefixes and Unicode terms.
+    expect(highlightTerms('"OR"')).toEqual(["OR"]);
+    expect(highlightTerms("a ORb")).toEqual(["a", "ORb"]);
+    expect(highlightTerms("a OR(b c)")).toEqual(["a", "b", "c"]);
+    expect(highlightTerms("line:OR")).toEqual(["OR"]);
+    expect(highlightTerms('note:hello café "日本語 テスト"')).toEqual(["note:hello", "café", "日本語 テスト"]);
+    // Empty and malformed inputs terminate cleanly without leaking stray delimiters.
+    expect(highlightTerms("")).toEqual([]);
+    expect(highlightTerms("   ")).toEqual([]);
+    expect(highlightTerms('"unclosed quote')).toEqual(["unclosed quote"]);
+    expect(highlightTerms("(unclosed foo")).toEqual(["unclosed", "foo"]);
+    expect(highlightTerms("foo))) bar")).toEqual(["foo", "bar"]);
+    expect(highlightTerms("[unclosed")).toEqual([]);
+    expect(highlightTerms("-)")).toEqual([]);
+    expect(highlightTerms("file:)")).toEqual([]);
+  });
+
+  it("ignores empty terms in firstMatchIndex and snippet", () => {
+    const long = "a".repeat(260) + "needle" + "b".repeat(40);
+    expect(firstMatchIndex(long, ["", "NEEDLE"])).toBe(260);
+    expect(firstMatchIndex(long, ["", "missing"])).toBe(-1);
+    const s = snippet(long, ["", "needle"]);
+    expect(s.startsWith("…")).toBe(true);
+    expect(s).toContain("needle");
+  });
+
+  it("survives hits without a lines array and opens OR matches at the matching term column", async () => {
+    const v = await side<SearchView>("search", "left");
+    v.setQuery("malformed");
+    await vi.waitFor(() => expect(v.resultsEl.querySelectorAll(".search-result")).toHaveLength(2));
+    expect(v.countEl.textContent).toBe("1 result in 2 files");
+    expect(v.resultsEl.querySelector('[data-path="Home.md"] .search-result-count')!.textContent).toBe("0");
+
+    v.setQuery("alpha OR Target");
+    await vi.waitFor(() => expect(v.resultsEl.querySelector(".search-result-file-matched-text")?.textContent).toBe("Target"));
+    (v.resultsEl.querySelector(".search-result-file-match") as HTMLElement).click();
+    await vi.waitFor(() => expect(c.app.workspace.getActiveFile()?.path).toBe("Other.md"));
+    const md = c.app.workspace.activeLeaf!.view as MarkdownView;
+    await vi.waitFor(() => expect(md.editor.getCursor().ch).toBe("Plain mention of ".length));
   });
 });
 

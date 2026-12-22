@@ -15,39 +15,147 @@ interface Hit { path: string; lines: [number, string][] }
 const MAX_FILES = 200;
 const SNIPPET = 220;
 
-/** Operators whose argument is text to highlight; the others (file, path, tag, property) match metadata, not lines. */
-const TEXT_OPS = new Set(["content", "line", "block", "section", "task", "task-todo", "task-done", "match-case", "ignore-case"]);
+/** Metadata operators whose argument matches file/frontmatter metadata, not line text. */
+const META_OPS = new Set(["file", "path", "tag", "property"]);
+/** Case operators that change matching semantics while keeping inner text highlightable. */
+const CASE_OPS = new Set(["match-case", "ignore-case"]);
+/** Operators whose argument is text to highlight in match lines. */
+const TEXT_OPS = new Set(["content", "line", "block", "section", "task", "task-todo", "task-done"]);
 
-/** Words/phrases of a query that should be highlighted in match lines (metadata operators, negations, regexes and OR are dropped). */
+/** Words/phrases of a query that should be highlighted in match lines (mirrors crates/tachylite-core/src/search.rs grammar; metadata operators, negations, properties, regexes and OR are dropped). */
 export function highlightTerms(query: string): string[] {
   const out: string[] = [];
-  // Negated groups and [property:value] filters never produce match lines; /regex/ terms are left unhighlighted.
-  const q = query.replace(/-\([^()]*\)/g, " ").replace(/(?:property:)?\[[^\]]*\]/g, " ").replace(/(?:^|\s|\()(?:\w[\w-]*:)?\/(?:\\.|[^/\\])+\//g, " ");
-  const re = /(-?)(?:(\w[\w-]*):)?(?:"([^"]*)"|(\S+))/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(q))) {
-    const [, neg, op, quoted, bare] = m;
-    if (neg) continue;
-    const v = (quoted ?? bare ?? "").replace(/^\(+|\)+$/g, "");
-    if (!v || (!op && v === "OR")) continue;
-    if (op && !TEXT_OPS.has(op.toLowerCase())) {
-      // Unknown "word:" prefixes are ordinary text ("note: hello"); known metadata operators are not.
-      if (["file", "path", "tag", "property"].includes(op.toLowerCase())) continue;
-      out.push(`${op}:${v}`);
-      continue;
+  let i = 0;
+  const n = query.length;
+  const isWs = (ch: string | undefined) => ch !== undefined && /\s/.test(ch);
+  const skipWs = () => { while (i < n && isWs(query[i])) i++; };
+  const wordIs = (w: string) => query.startsWith(w, i) && (i + w.length >= n || isWs(query[i + w.length]) || query[i + w.length] === "(");
+
+  const readOperator = (): [string, number] | null => {
+    let j = i;
+    while (j < n && /[A-Za-z-]/.test(query[j])) j++;
+    if (j === i || query[j] !== ":") return null;
+    const op = query.slice(i, j).toLowerCase();
+    return META_OPS.has(op) || TEXT_OPS.has(op) || CASE_OPS.has(op) ? [op, j + 1 - i] : null;
+  };
+
+  const skipProperty = () => {
+    i++; // [
+    let quoted = false;
+    while (i < n) {
+      const ch = query[i++];
+      if (ch === '"') quoted = !quoted;
+      else if (ch === "]" && !quoted) break;
     }
-    out.push(v);
-  }
+  };
+
+  const readBare = (emit: boolean) => {
+    const start = i;
+    while (i < n && !isWs(query[i]) && query[i] !== ")") i++;
+    if (i === start) return;
+    if (emit) out.push(query.slice(start, i));
+  };
+
+  const readTerm = (emit: boolean) => {
+    if (i >= n) return;
+    const ch = query[i];
+    if (ch === '"') {
+      i++;
+      const start = i;
+      while (i < n && query[i] !== '"') i++;
+      const val = query.slice(start, i);
+      if (i < n && query[i] === '"') i++;
+      if (emit && val) out.push(val);
+      return;
+    }
+    if (ch === "/") {
+      // Closing "/" must be followed by whitespace, ")" or end of query; otherwise treat as a bare word.
+      let j = i + 1;
+      while (j < n && query[j] !== "/") j += query[j] === "\\" ? 2 : 1;
+      if (j < n && query[j] === "/" && (j + 1 >= n || isWs(query[j + 1]) || query[j + 1] === ")")) {
+        i = j + 1;
+        return;
+      }
+    }
+    readBare(emit);
+  };
+
+  const readArg = (emit: boolean, depth: number) => {
+    if (i < n && query[i] === "(") readAtom(emit, depth);
+    else readTerm(emit);
+  };
+
+  const readAtom = (emit: boolean, depth: number) => {
+    if (i >= n) return;
+    const ch = query[i];
+    if (ch === "(") {
+      i++;
+      parseExpr(emit, depth + 1);
+      if (i < n && query[i] === ")") i++;
+      return;
+    }
+    if (ch === "[") {
+      skipProperty();
+      return;
+    }
+    const op = readOperator();
+    if (op) {
+      const [name, len] = op;
+      i += len;
+      if (name === "property") {
+        if (i < n && query[i] === "[") skipProperty();
+        return;
+      }
+      readArg(emit && !META_OPS.has(name), depth);
+      return;
+    }
+    readTerm(emit);
+  };
+
+  const readItem = (emit: boolean, depth: number) => {
+    const neg = query[i] === "-" && i + 1 < n && !isWs(query[i + 1]);
+    if (neg) i++;
+    readAtom(emit && !neg, depth);
+  };
+
+  const parseExpr = (emit: boolean, depth: number) => {
+    while (i < n) {
+      skipWs();
+      if (i >= n) break;
+      if (query[i] === ")") {
+        if (depth > 0) break;
+        i++; // ignore stray ")" at top level
+        continue;
+      }
+      if (wordIs("OR")) {
+        i += 2;
+        continue;
+      }
+      readItem(emit, depth);
+    }
+  };
+
+  parseExpr(true, 0);
   return out;
 }
 
-function snippet(text: string, terms: string[]): string {
+/** First case-insensitive match offset among non-empty `terms`, or -1 when none match. */
+export function firstMatchIndex(text: string, terms: string[]): number {
+  const low = text.toLowerCase();
+  let at = -1;
+  for (const term of terms) {
+    if (!term) continue;
+    const i = low.indexOf(term.toLowerCase());
+    if (i >= 0 && (at < 0 || i < at)) at = i;
+  }
+  return at;
+}
+
+export function snippet(text: string, terms: string[]): string {
   const t = text.trim();
   if (t.length <= SNIPPET) return t;
-  const low = t.toLowerCase();
-  let at = -1;
-  for (const term of terms) { const i = low.indexOf(term.toLowerCase()); if (i >= 0 && (at < 0 || i < at)) at = i; }
-  const start = Math.max(0, at - 60);
+  const at = firstMatchIndex(t, terms);
+  const start = at > 0 ? Math.max(0, at - 60) : 0;
   return (start > 0 ? "…" : "") + t.slice(start, start + SNIPPET) + (start + SNIPPET < t.length ? "…" : "");
 }
 
@@ -109,7 +217,7 @@ export class SearchView extends PanelView {
     if (this.query) this.run();
     this.registerEvent(this.app.vault.on("modify", () => { if (this.query) this.schedule(1500); }));
   }
-  async onClose(): Promise<void> { if (this.timer) clearTimeout(this.timer); this.seq++; }
+  async onClose(): Promise<void> { if (this.timer) { clearTimeout(this.timer); this.timer = null; } this.seq++; }
   refresh(): void { this.renderResults(); }
   focusInput(select = true): void { this.inputEl?.focus(); if (select) this.inputEl?.select(); }
 
@@ -152,7 +260,9 @@ export class SearchView extends PanelView {
     try {
       const res = (await ipc.vaultSearch(q)) as unknown as Hit[];
       if (seq !== this.seq) return;
-      this.hits = Array.isArray(res) ? res.filter((h) => h && typeof h.path === "string") : [];
+      this.hits = Array.isArray(res)
+        ? res.filter((h) => h && typeof h.path === "string").map((h) => ({ path: h.path, lines: Array.isArray(h.lines) ? h.lines : [] }))
+        : [];
       this.collapsed = new Set(this.collapseAll ? this.hits.map((h) => h.path) : []);
       this.shown = MAX_FILES;
       this.renderResults();
@@ -221,7 +331,8 @@ export class SearchView extends PanelView {
       const row = matches.createDiv({ cls: "tree-item-self search-result-file-match tappable", attr: { "data-line": String(line) } });
       const body = row.createDiv({ cls: "search-result-file-match-text" });
       highlightText(body, snippet(text, terms), terms);
-      row.addEventListener("click", (e) => { if (file) void openFile(this.app, file, e, { line, startLoc: { line, col: Math.max(0, text.toLowerCase().indexOf((terms[0] ?? "").toLowerCase())), offset: 0 } }); });
+      const col = Math.max(0, firstMatchIndex(text, terms));
+      row.addEventListener("click", (e) => { if (file) void openFile(this.app, file, e, { line, startLoc: { line, col, offset: 0 } }); });
       if (this.extraContext && file) void this.addContext(row, body, file, line);
     }
   }
