@@ -90,3 +90,14 @@ input.metadata-input-checkbox { margin: 0 var(--size-2-2); }
 .search-result-file-match { position: relative; }
 .search-result-file-match-replace-button { position: absolute; right: var(--size-2-2); top: var(--size-2-1); display: none; font-size: var(--font-ui-smaller); padding: 0 var(--size-4-2); height: auto; }
 .search-result-file-match:hover .search-result-file-match-replace-button { display: block; }
+
+/* format converter */
+.modal.mod-format-converter { width: min(640px, 92vw); }
+.format-converter-preview { margin-top: var(--size-4-3); max-height: 280px; overflow: auto; }
+.format-converter-summary { font-size: var(--font-ui-small); color: var(--text-muted); margin-bottom: var(--size-4-2); }
+.format-converter-empty { font-size: var(--font-ui-small); color: var(--text-faint); padding: var(--size-4-2) 0; }
+.format-converter-item { padding: var(--size-2-2) var(--size-4-2); border-radius: var(--radius-s); background: var(--background-secondary); margin-bottom: var(--size-2-2); }
+.format-converter-item-head { display: flex; justify-content: space-between; gap: var(--size-4-2); font-size: var(--font-ui-small); }
+.format-converter-item-path { font-weight: var(--font-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.format-converter-item-count { color: var(--text-faint); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.format-converter-diff { margin-top: var(--size-2-1); font-family: var(--font-monospace); font-size: var(--font-smaller); white-space: pre-wrap; word-break: break-word; }
