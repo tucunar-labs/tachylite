@@ -30,7 +30,13 @@ dump plugin in `tools/obsidian-dump/` run inside a real Obsidian (steps in its R
   "Bookmarks: Bookmark..." on a graph view opens the "Add bookmark" dialog (Title, Bookmark group); the graph's tab menu and
   its new More options menu have "Bookmark...". Opening the bookmark reuses the open graph view (Obsidian does too), applies
   the options and writes them to `graph.json`. Seen in the real window by `scripts/smoke.sh` (step graph-bookmark).
-- Not done: the graph's "Copy screenshot" menu entry (Obsidian has it next to Bookmark...).
+- "Copy screenshot" is now next to "Bookmark..." in the graph's tab header and More options menus (and on the local graph,
+  and when Bookmarks is disabled, where `Bookmark...` is now also hidden). It composites the graph canvas onto its container
+  background and writes a PNG `ClipboardItem` via `navigator.clipboard.write`, passing the pending `toBlob` promise directly
+  so WebKit keeps the click's user gesture. Tested in happy-dom (`ui/test/app.graph-screenshot.test.ts`) and seen in the real
+  window by `scripts/smoke.sh` (step `graph-screenshot`, triggered with real `xdotool` key presses and read back from the X
+  clipboard with `xclip -selection clipboard -t image/png -o`). Not verified against a real Obsidian 1.14.4 graph menu (exact
+  item order, icon and toast wording are unconfirmed guesses; `compat/obsidian-reference.json` only records note menus).
 - Checked against the real app while here: Backlinks in document in the editing view sits after the text and its bottom
   padding (inside `.cm-sizer` there, directly in the scroller here), so the position is the same.
 
@@ -57,7 +63,8 @@ dump plugin in `tools/obsidian-dump/` run inside a real Obsidian (steps in its R
   command reported success but the clipboard stayed unchanged and neither hook fired, so what it copies is still a guess here.
 - **Still not seen:** an actual printed PDF page, how any of this looks next to Obsidian's own output (the PDF margins, the
   canvas image and the Bases clipboard format are still guesses), and any of it on macOS or Windows.
-- The graph's "Copy screenshot" menu entry does not exist here.
+- The graph's "Copy screenshot" menu entry is implemented and smoke-tested on Linux (see item 2); its exact order, icon and
+  toast wording have not been compared against Obsidian 1.14.4, and it has not been run on macOS or Windows.
 - The tab menu of a note (about 30 entries) ran past the bottom of an 800 px window
   (`open-linked-view-menu.png`); menus now scroll when taller than the window, and the smoke test checks the menu fits.
 - Found by the stricter smoke check: "Open linked view" in a tab menu linked the first tab showing the same note instead of

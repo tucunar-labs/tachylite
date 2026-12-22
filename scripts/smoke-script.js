@@ -349,5 +349,31 @@ await step("graph-bookmark", async () => {
   await until("opening it restores the settings", () => app.workspace.getLeavesOfType("graph")[0].view.options.search === "smoke");
 });
 
+await step("graph-screenshot", async () => {
+  const leaf = app.workspace.getLeavesOfType("graph")[0];
+  app.workspace.setActiveLeaf(leaf, { focus: true });
+  const more = leaf.view.containerEl.closest(".workspace-leaf")?.querySelector(".view-action[aria-label='More options']");
+  if (!more) { log("FAIL graph More options button missing"); await ipc.quitApp(); throw new Error("smoke: graph more"); }
+  more.click();
+  const titles = await until("graph More options menu items", () => {
+    const els = [...document.querySelectorAll(".menu .menu-item-title")];
+    return els.length ? els.map((e) => e.textContent) : null;
+  });
+  await shot("graph-screenshot-menu");
+  const ci = titles.indexOf("Copy screenshot"), bi = titles.indexOf("Bookmark...");
+  if (ci < 0 || bi < 0) { log("FAIL graph menu missing items: " + JSON.stringify(titles)); await ipc.quitApp(); throw new Error("smoke: graph menu"); }
+  log("graph menu items: " + JSON.stringify(titles));
+  document.querySelectorAll(".notice").forEach((n) => n.remove());
+  // Trigger "Copy screenshot" with real key presses (xdotool) so WebKitGTK grants user-gesture clipboard access.
+  log("READY graph-screenshot");
+  const note = await until("graph screenshot notice shown", () => [...document.querySelectorAll(".notice")].map((n) => n.textContent).find((t) => /Screenshot copied|Unable to copy screenshot/.test(t)));
+  log("graph screenshot notice: " + note);
+  if (!/Screenshot copied/.test(note)) { log("FAIL graph screenshot notice: " + note); await ipc.quitApp(); throw new Error("smoke: graph screenshot"); }
+  log("READY graph-clipboard");
+  const info = await until("graph clipboard png info from xclip", async () => (await app.vault.adapter.exists("graph-clip-check.txt")) && app.vault.adapter.read("graph-clip-check.txt"));
+  log("graph clipboard png: " + info.trim());
+  if (!info.startsWith("OK ")) { log("FAIL graph clipboard png: " + info.trim()); await ipc.quitApp(); throw new Error("smoke: graph clipboard"); }
+});
+
 log("DONE");
 await ipc.quitApp();

@@ -1,7 +1,7 @@
 // Graph views: the global graph ("graph", options in .obsidian/graph.json) and the local graph ("localgraph", options in
 // its view state, following the active file). Canvas rendering batched per colour with viewport culling; the force
 // layout runs in requestAnimationFrame and stops once settled; redraws are coalesced to one per frame.
-import { Keymap, Menu, Setting, setIcon, TFile, debounce, type App, type WorkspaceLeaf } from "../../../obsidian";
+import { Keymap, Menu, Notice, Setting, setIcon, TFile, debounce, type App, type WorkspaceLeaf } from "../../../obsidian";
 import { ipc } from "../../../ipc";
 import { buildFileMenu } from "../../files";
 import { PanelView } from "../util";
@@ -124,9 +124,56 @@ export abstract class BaseGraphView extends PanelView {
     if (this.canvas) { this.renderControls(); this.rebuild(); }
     this.saveOptions();
   }
-  /** Tab header and "More options" menus: bookmarking the graph with its settings (the global graph only). */
+  /** Copy the rendered graph canvas to the system clipboard as a PNG with the view background filled in. */
+  async copyScreenshot(): Promise<boolean> {
+    if (!this.canvas) { new Notice("Unable to copy screenshot to clipboard"); return false; }
+    try {
+      if (this.frames === 0) this.draw();
+      const nav = typeof navigator !== "undefined" ? navigator : null;
+      if (!nav?.clipboard?.write || typeof ClipboardItem === "undefined") {
+        throw new Error("Clipboard image write is not supported");
+      }
+      // Pass the pending PNG Blob directly so clipboard.write() stays inside the click's user gesture (WebKit requires it).
+      const blob = this.screenshotBlob();
+      blob.catch(() => {});
+      await nav.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      new Notice("Screenshot copied to clipboard");
+      return true;
+    } catch (e) {
+      console.warn("graph screenshot copy failed", e);
+      new Notice("Unable to copy screenshot to clipboard");
+      return false;
+    }
+  }
+  private screenshotBlob(): Promise<Blob> {
+    const src = this.canvas;
+    const out = src.ownerDocument.createElement("canvas");
+    out.width = src.width || Math.max(1, Math.round(this.width));
+    out.height = src.height || Math.max(1, Math.round(this.height));
+    const ctx = out.getContext("2d");
+    if (!ctx) return Promise.reject(new Error("Canvas 2D is not available"));
+    const bg = this.backgroundColor();
+    if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, out.width, out.height); }
+    ctx.drawImage(src, 0, 0);
+    return new Promise((res, rej) => {
+      if (typeof out.toBlob !== "function") { rej(new Error("Canvas PNG encoding is not available")); return; }
+      out.toBlob((b) => (b ? res(b) : rej(new Error("Could not encode the image"))), "image/png");
+    });
+  }
+  private backgroundColor(): string {
+    const parent = this.canvas?.parentElement;
+    if (parent && typeof getComputedStyle === "function") {
+      const c = getComputedStyle(parent).backgroundColor?.trim();
+      if (c && c !== "rgba(0, 0, 0, 0)" && c !== "transparent") return c;
+      const v = getComputedStyle(parent).getPropertyValue("--background-primary").trim();
+      if (v) return v;
+    }
+    return "#ffffff";
+  }
+  /** Tab header and "More options" menus: copy a screenshot, and bookmark the global graph with its settings. */
   onPaneMenu(menu: Menu, _source: string): void {
-    if (this.isLocal || !getStore(this.app)) return;
+    menu.addItem((i) => i.setSection("action").setTitle("Copy screenshot").setIcon("lucide-camera").onClick(() => { void this.copyScreenshot(); }));
+    if (this.isLocal || !this.app.internalPlugins.getPluginById("bookmarks")?.enabled || !getStore(this.app)) return;
     menu.addItem((i) => i.setSection("action").setTitle("Bookmark...").setIcon("lucide-bookmark").onClick(() => bookmarkGraphView(this.app, this.options as unknown as Record<string, unknown>)));
   }
   async onClose(): Promise<void> { this.stopAnimation(); if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
