@@ -113,6 +113,8 @@ else
   printf 'BAD xclip-no-png\n' > "$vault/graph-clip-check.txt"
 fi
 wait_for "SMOKE OK graph-screenshot" 30
+wait_for "SMOKE OK webviewer" 30
+wait_for "SMOKE OK format-converter" 30
 wait_for "SMOKE DONE" 90
 
 # The app must exit by itself after quitApp.
@@ -122,5 +124,5 @@ wait "$app" 2>/dev/null || fail "the app exited with an error"
 
 [ -f "$vault/Board.png" ] && cp "$vault/Board.png" "$shots/canvas-export.png" || true
 echo "screenshots: $shots"
-echo "SMOKE PASSED (features: tables, highlights, rename heading, menu, backlinks, stacked and linked tabs, PDF modal, canvas, bases, graph; note opened, Live Preview, status bar, Ctrl+P palette, typing, rename rewrote the link, clean exit)"
+echo "SMOKE PASSED (features: tables, highlights, rename heading, menu, backlinks, stacked and linked tabs, PDF modal, canvas, bases, graph, webviewer, format converter; note opened, Live Preview, status bar, Ctrl+P palette, typing, rename rewrote the link, clean exit)"
 grep '^\[warn\] SMOKE' "$log" || true
