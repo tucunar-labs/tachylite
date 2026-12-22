@@ -175,6 +175,21 @@ describe("tags", () => {
     expect(buildTagTree({ "#x": 1, "#y": 5 }, "frequency").map((n) => n.name)).toEqual(["y", "x"]);
   });
 
+  it("merges NFC and NFD Unicode spellings into one tree node and folds expanded state", async () => {
+    const t = buildTagTree({ "#café": 2, "#cafe\u0301": 1, "#cafe\u0301/latte": 3, "#constructor": 1 });
+    expect(t).toHaveLength(2);
+    const cafe = t.find((n) => n.name.normalize("NFC") === "café")!;
+    expect(cafe.own).toBe(3);
+    expect(cafe.total).toBe(6);
+    expect(cafe.children).toHaveLength(1);
+    expect(cafe.children[0].total).toBe(3);
+
+    const v = await side<TagView>("tag");
+    await v.setState({ expanded: ["PROJECT"] });
+    const names = Array.from(v.contentEl.querySelectorAll(".tag-pane-tag-text")).map((e) => e.textContent);
+    expect(names).toEqual(["#project", "#alpha", "#beta", "#todo"]);
+  });
+
   it("renders the pane, toggles sort/collapse, and a click opens the search view with tag:#", async () => {
     const v = await side<TagView>("tag");
     expect(v.getIcon()).toBe("lucide-tags");
