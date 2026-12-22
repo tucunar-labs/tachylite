@@ -95,6 +95,24 @@ else
 fi
 wait_for "SMOKE OK clipboard" 30
 wait_for "SMOKE OK stacked-tabs" 90
+wait_for "SMOKE READY graph-screenshot" 90
+focus
+xdotool key Down Down Down Return
+wait_for "SMOKE READY graph-clipboard" 30
+sleep 0.5
+if xclip -selection clipboard -t image/png -o > "$vault/graph-clip.png" 2>/dev/null; then
+  magic="$(od -An -tx1 -N4 "$vault/graph-clip.png" | tr -d ' \n')"
+  size="$(wc -c < "$vault/graph-clip.png" | tr -d ' \n')"
+  if [ "$magic" = "89504e47" ] && [ "$size" -gt 100 ]; then
+    printf 'OK png bytes=%s\n' "$size" > "$vault/graph-clip-check.txt"
+    cp "$vault/graph-clip.png" "$shots/graph-clipboard.png"
+  else
+    printf 'BAD magic=%s bytes=%s\n' "$magic" "$size" > "$vault/graph-clip-check.txt"
+  fi
+else
+  printf 'BAD xclip-no-png\n' > "$vault/graph-clip-check.txt"
+fi
+wait_for "SMOKE OK graph-screenshot" 30
 wait_for "SMOKE DONE" 90
 
 # The app must exit by itself after quitApp.
