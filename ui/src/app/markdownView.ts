@@ -31,16 +31,34 @@ function titleEl(view: TachyMarkdownView): HTMLElement {
 }
 
 class InlineTitleWidget extends WidgetType {
-  eq(): boolean { return true; }
-  toDOM(cm: EditorView): HTMLElement {
-    // Embedded editors (canvas cards, note embeds) share the workspace extensions but have no inline title.
-    const view = cm.state.field(editorInfoField, false) as TachyMarkdownView | null | undefined;
-    if (!(view instanceof TachyMarkdownView)) return createDiv();
-    const el = titleEl(view);
-    (view.inlineTitleEls ??= new Set()).add(el);
-    return el;
-  }
-  ignoreEvent(): boolean { return true; }
+    eq(): boolean {
+        return true;
+    }
+
+    toDOM(cm: EditorView): HTMLElement {
+        const view = cm.state.field(
+            editorInfoField,
+            false
+        ) as TachyMarkdownView | null | undefined;
+
+        if (!(view instanceof TachyMarkdownView))
+            return createDiv();
+
+        const wrapper = createDiv();
+        const el = titleEl(view);
+
+        el.tabIndex = 0;
+
+        wrapper.appendChild(el);
+
+        (view.inlineTitleEls ??= new Set()).add(el);
+
+        return wrapper;
+    }
+
+    ignoreEvent(): boolean {
+        return true;
+    }
 }
 
 /** Editor extension rendering the inline title as a block widget above the document. */
